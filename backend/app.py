@@ -38,9 +38,10 @@ CORS(
     app,
     resources={
         r"/api/*": {
-            "origins": "*"
+            "origins": "https://resumecraft-frontend-svge.onrender.com"
         }
-    }
+    },
+    supports_credentials=True
 )
 
 # ============================================================
