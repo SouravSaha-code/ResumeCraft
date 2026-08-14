@@ -10,6 +10,11 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 from dotenv import load_dotenv
 
+# ============================================================
+# LOAD ENVIRONMENT
+# ============================================================
+
+load_dotenv()
 
 # ============================================================
 # OPTIONAL OPENAI
@@ -17,60 +22,68 @@ from dotenv import load_dotenv
 
 try:
     from openai import OpenAI
-
     OPENAI_AVAILABLE = True
-
 except ImportError:
     OpenAI = None
     OPENAI_AVAILABLE = False
 
-
 # ============================================================
-# LOAD ENVIRONMENT
-# ============================================================
-
-load_dotenv()
-
-
-# ============================================================
-# APP CONFIGURATION
+# FLASK APP
 # ============================================================
 
 app = Flask(__name__)
 
-CORS(app)
+# Allow frontend requests
+CORS(
+    app,
+    resources={
+        r"/api/*": {
+            "origins": "*"
+        }
+    }
+)
 
+# ============================================================
+# CONFIGURATION
+# ============================================================
 
-app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///users.db"
+app.config["SQLALCHEMY_DATABASE_URI"] = os.getenv(
+    "DATABASE_URL",
+    "sqlite:///users.db"
+)
+
+# Render/PostgreSQL compatibility
+if app.config["SQLALCHEMY_DATABASE_URI"].startswith("postgres://"):
+    app.config["SQLALCHEMY_DATABASE_URI"] = (
+        app.config["SQLALCHEMY_DATABASE_URI"]
+        .replace("postgres://", "postgresql://", 1)
+    )
 
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 
 app.config["JWT_SECRET_KEY"] = os.getenv(
     "JWT_SECRET_KEY",
-    "resume-craft-jwt-secret"
+    "resume-craft-jwt-secret-change-this"
 )
 
 app.config["SECRET_KEY"] = os.getenv(
     "SECRET_KEY",
-    "resume-craft-reset-secret"
+    "resume-craft-reset-secret-change-this"
 )
 
-
 # ============================================================
-# EXTENSIONS
+# DATABASE
 # ============================================================
 
 db = SQLAlchemy(app)
-
 jwt = JWTManager(app)
 
 serializer = URLSafeTimedSerializer(
     app.config["SECRET_KEY"]
 )
 
-
 # ============================================================
-# OPENAI CONFIGURATION
+# OPENAI
 # ============================================================
 
 OPENAI_API_KEY = os.getenv(
@@ -81,11 +94,9 @@ OPENAI_API_KEY = os.getenv(
 OPENAI_MODEL = os.getenv(
     "OPENAI_MODEL",
     "gpt-5-mini"
-)
-
+).strip()
 
 openai_client = None
-
 
 if OPENAI_AVAILABLE and OPENAI_API_KEY:
 
@@ -95,27 +106,22 @@ if OPENAI_AVAILABLE and OPENAI_API_KEY:
             api_key=OPENAI_API_KEY
         )
 
-        print("AI Provider: OpenAI READY")
-
-        print(
-            f"AI Model: {OPENAI_MODEL}"
-        )
+        print("========================================")
+        print("OpenAI: READY")
+        print(f"Model: {OPENAI_MODEL}")
+        print("========================================")
 
     except Exception as e:
 
-        openai_client = None
-
-        print(
-            "AI Provider initialization failed:"
-        )
-
+        print("OpenAI initialization failed:")
         print(str(e))
 
 else:
 
-    print(
-        "AI Provider: LOCAL FALLBACK MODE"
-    )
+    print("========================================")
+    print("OpenAI: NOT CONFIGURED")
+    print("Using LOCAL FALLBACK")
+    print("========================================")
 
 
 # ============================================================
@@ -151,151 +157,108 @@ class User(db.Model):
 # ============================================================
 
 with app.app_context():
-
     db.create_all()
 
 
 # ============================================================
-# HOME
+# HEALTH CHECK
 # ============================================================
 
 @app.route("/", methods=["GET"])
 def home():
 
     return jsonify({
+        "message": "ResumeCraft backend is running!",
+        "status": "success",
+        "ai": "openai" if openai_client else "local"
+    }), 200
 
-        "message":
-            "ResumeCraft backend is running!",
 
-        "status":
-            "success",
+@app.route("/health", methods=["GET"])
+def health():
 
-        "ai":
-            "openai"
-            if openai_client
-            else "local"
-
-    })
+    return jsonify({
+        "status": "healthy",
+        "service": "ResumeCraft Backend"
+    }), 200
 
 
 # ============================================================
 # REGISTER
 # ============================================================
 
-@app.route(
-    "/api/register",
-    methods=["POST"]
-)
+@app.route("/api/register", methods=["POST"])
 def register():
 
     try:
 
-        data = request.get_json()
+        data = request.get_json(silent=True)
 
         if not data:
-
             return jsonify({
-                "message":
-                    "Invalid request"
+                "message": "Invalid request"
             }), 400
 
-
-        name = data.get(
-            "name",
-            ""
+        name = str(
+            data.get("name", "")
         ).strip()
 
-
-        email = data.get(
-            "email",
-            ""
+        email = str(
+            data.get("email", "")
         ).strip().lower()
 
-
-        password = data.get(
-            "password",
-            ""
+        password = str(
+            data.get("password", "")
         )
-
 
         if not name or not email or not password:
 
             return jsonify({
-
-                "message":
-                    "Please fill all fields"
-
+                "message": "Please fill all fields"
             }), 400
-
 
         if len(password) < 6:
 
             return jsonify({
-
-                "message":
-                    "Password must be at least 6 characters"
-
+                "message": "Password must be at least 6 characters"
             }), 400
-
 
         existing_user = User.query.filter_by(
             email=email
         ).first()
 
-
         if existing_user:
 
             return jsonify({
-
-                "message":
-                    "Email already registered"
-
+                "message": "Email already registered"
             }), 409
-
 
         hashed_password = generate_password_hash(
             password
         )
 
-
         new_user = User(
-
             name=name,
-
             email=email,
-
             password=hashed_password
-
         )
 
-
         db.session.add(new_user)
-
         db.session.commit()
 
-
         return jsonify({
-
-            "message":
-                "Registration successful!"
-
+            "message": "Registration successful!"
         }), 201
-
 
     except Exception as e:
 
         db.session.rollback()
 
-        print(
-            "REGISTER ERROR:",
-            str(e)
-        )
+        print("REGISTER ERROR:", str(e))
 
         return jsonify({
-
-            "message":
-                "Registration failed"
-
+            "message": "Registration failed",
+            "error": str(e)
         }), 500
 
 
@@ -303,63 +266,42 @@ def register():
 # LOGIN
 # ============================================================
 
-@app.route(
-    "/api/login",
-    methods=["POST"]
-)
+@app.route("/api/login", methods=["POST"])
 def login():
 
     try:
 
-        data = request.get_json()
-
+        data = request.get_json(silent=True)
 
         if not data:
 
             return jsonify({
-
-                "message":
-                    "Invalid request"
-
+                "message": "Invalid request"
             }), 400
 
-
-        email = data.get(
-            "email",
-            ""
+        email = str(
+            data.get("email", "")
         ).strip().lower()
 
-
-        password = data.get(
-            "password",
-            ""
+        password = str(
+            data.get("password", "")
         )
-
 
         if not email or not password:
 
             return jsonify({
-
-                "message":
-                    "Please enter email and password"
-
+                "message": "Please enter email and password"
             }), 400
-
 
         user = User.query.filter_by(
             email=email
         ).first()
 
-
         if not user:
 
             return jsonify({
-
-                "message":
-                    "Invalid email or password"
-
+                "message": "Invalid email or password"
             }), 401
-
 
         if not check_password_hash(
             user.password,
@@ -367,54 +309,34 @@ def login():
         ):
 
             return jsonify({
-
-                "message":
-                    "Invalid email or password"
-
+                "message": "Invalid email or password"
             }), 401
-
 
         token = create_access_token(
             identity=str(user.id)
         )
 
-
         return jsonify({
 
-            "message":
-                "Login successful!",
+            "message": "Login successful!",
 
-            "token":
-                token,
+            "token": token,
 
             "user": {
-
-                "id":
-                    user.id,
-
-                "name":
-                    user.name,
-
-                "email":
-                    user.email
-
+                "id": user.id,
+                "name": user.name,
+                "email": user.email
             }
 
         }), 200
 
-
     except Exception as e:
 
-        print(
-            "LOGIN ERROR:",
-            str(e)
-        )
+        print("LOGIN ERROR:", str(e))
 
         return jsonify({
-
-            "message":
-                "Login failed"
-
+            "message": "Login failed",
+            "error": str(e)
         }), 500
 
 
@@ -430,77 +352,55 @@ def forgot_password():
 
     try:
 
-        data = request.get_json()
-
+        data = request.get_json(silent=True)
 
         if not data:
 
             return jsonify({
-
-                "message":
-                    "Invalid request"
-
+                "message": "Invalid request"
             }), 400
 
-
-        email = data.get(
-            "email",
-            ""
+        email = str(
+            data.get("email", "")
         ).strip().lower()
-
 
         if not email:
 
             return jsonify({
-
-                "message":
-                    "Please enter your email"
-
+                "message": "Please enter your email"
             }), 400
-
 
         user = User.query.filter_by(
             email=email
         ).first()
 
-
         if not user:
 
             return jsonify({
-
-                "message":
-                    "No account found with this email"
-
+                "message": "No account found with this email"
             }), 404
 
-
         token = serializer.dumps(
-
             user.email,
-
             salt="password-reset"
-
         )
 
+        frontend_url = os.getenv(
+            "FRONTEND_URL",
+            "http://localhost:5173"
+        ).rstrip("/")
 
         reset_link = (
-
-            "http://localhost:5173/"
-            f"reset-password/{token}"
-
+            f"{frontend_url}/reset-password/{token}"
         )
-
 
         return jsonify({
 
-            "message":
-                "Password reset link created",
+            "message": "Password reset link created",
 
-            "reset_link":
-                reset_link
+            "reset_link": reset_link
 
         }), 200
-
 
     except Exception as e:
 
@@ -510,10 +410,8 @@ def forgot_password():
         )
 
         return jsonify({
-
-            "message":
-                "Unable to create reset link"
-
+            "message": "Unable to create reset link",
+            "error": str(e)
         }), 500
 
 
@@ -530,105 +428,68 @@ def reset_password(token):
     try:
 
         email = serializer.loads(
-
             token,
-
             salt="password-reset",
-
             max_age=900
-
         )
 
     except SignatureExpired:
 
         return jsonify({
-
-            "message":
-                "Reset link has expired"
-
+            "message": "Reset link has expired"
         }), 400
 
     except BadSignature:
 
         return jsonify({
-
-            "message":
-                "Invalid reset link"
-
+            "message": "Invalid reset link"
         }), 400
-
 
     try:
 
-        data = request.get_json()
-
+        data = request.get_json(silent=True)
 
         if not data:
 
             return jsonify({
-
-                "message":
-                    "Invalid request"
-
+                "message": "Invalid request"
             }), 400
 
-
-        password = data.get(
-            "password",
-            ""
+        password = str(
+            data.get("password", "")
         )
-
 
         if not password:
 
             return jsonify({
-
-                "message":
-                    "Please enter a new password"
-
+                "message": "Please enter a new password"
             }), 400
-
 
         if len(password) < 6:
 
             return jsonify({
-
-                "message":
-                    "Password must be at least 6 characters"
-
+                "message": "Password must be at least 6 characters"
             }), 400
-
 
         user = User.query.filter_by(
             email=email
         ).first()
 
-
         if not user:
 
             return jsonify({
-
-                "message":
-                    "User not found"
-
+                "message": "User not found"
             }), 404
-
 
         user.password = generate_password_hash(
             password
         )
 
-
         db.session.commit()
 
-
         return jsonify({
-
-            "message":
-                "Password reset successful!"
-
+            "message": "Password reset successful!"
         }), 200
-
 
     except Exception as e:
 
@@ -640,10 +501,8 @@ def reset_password(token):
         )
 
         return jsonify({
-
-            "message":
-                "Password reset failed"
-
+            "message": "Password reset failed",
+            "error": str(e)
         }), 500
 
 
@@ -659,60 +518,40 @@ def ai_summary():
 
     try:
 
-        data = request.get_json()
-
+        data = request.get_json(silent=True)
 
         if not data:
 
             return jsonify({
-
-                "message":
-                    "Invalid request"
-
+                "message": "Invalid request"
             }), 400
 
-
-        name = data.get(
-            "name",
-            "Candidate"
+        name = str(
+            data.get("name", "Candidate")
         ).strip()
 
-
-        education = data.get(
-            "education",
-            ""
+        education = str(
+            data.get("education", "")
         ).strip()
 
-
-        skills = data.get(
-            "skills",
-            ""
+        skills = str(
+            data.get("skills", "")
         ).strip()
 
-
-        experience = data.get(
-            "experience",
-            ""
+        experience = str(
+            data.get("experience", "")
         ).strip()
 
-
-        if (
-            not education
-            and not skills
-            and not experience
-        ):
+        if not education and not skills and not experience:
 
             return jsonify({
-
                 "message":
                     "Please provide education, skills, or experience."
-
             }), 400
 
-
-        # ====================================================
-        # TRY REAL OPENAI
-        # ====================================================
+        # ----------------------------------------------------
+        # OPENAI
+        # ----------------------------------------------------
 
         if openai_client:
 
@@ -738,12 +577,11 @@ Requirements:
 - Write 3 to 4 sentences.
 - Use professional resume language.
 - Do not invent qualifications.
-- Do not mention that AI was used.
+- Do not mention AI.
 - Keep it concise.
 - Focus on skills, education and practical experience.
 - Make it suitable for a professional resume.
 """
-
 
                 response = openai_client.responses.create(
 
@@ -753,135 +591,84 @@ Requirements:
 
                 )
 
-
-                summary = response.output_text.strip()
-
+                summary = (
+                    response.output_text or ""
+                ).strip()
 
                 if summary:
 
                     print(
-                        "AI SUMMARY: OpenAI SUCCESS"
+                        "AI SUMMARY: OPENAI SUCCESS"
                     )
-
 
                     return jsonify({
 
-                        "summary":
-                            summary,
+                        "summary": summary,
 
-                        "ai_generated":
-                            True,
+                        "ai_generated": True,
 
-                        "provider":
-                            "openai"
+                        "provider": "openai"
 
                     }), 200
 
-
             except Exception as e:
 
-                print("")
                 print(
-                    "========================================"
+                    "OPENAI SUMMARY FAILED:"
                 )
 
-                print(
-                    "OPENAI SUMMARY FAILED"
-                )
+                print(str(e))
 
-                print(
-                    "Using LOCAL FALLBACK instead."
-                )
-
-                print(
-                    str(e)
-                )
-
-                print(
-                    "========================================"
-                )
-
-                print("")
-
-
-        # ====================================================
+        # ----------------------------------------------------
         # LOCAL FALLBACK
-        # ====================================================
+        # ----------------------------------------------------
 
         summary_parts = []
-
 
         if education:
 
             summary_parts.append(
-
                 f"{name} is a motivated professional "
                 f"with a background in {education}."
-
             )
 
         else:
 
             summary_parts.append(
-
                 f"{name} is a motivated and "
                 f"career-focused professional."
-
             )
-
 
         if skills:
 
             summary_parts.append(
-
                 f"Demonstrates strong skills in {skills}."
-
             )
-
 
         if experience:
 
             summary_parts.append(
-
                 f"Has practical experience in {experience}."
-
             )
 
-
         summary_parts.append(
-
-            "Strongly committed to applying "
-            "technical knowledge, problem-solving "
-            "abilities, and continuous learning "
-            "to contribute effectively in a "
-            "professional environment."
-
+            "Strongly committed to applying technical "
+            "knowledge, problem-solving abilities, and "
+            "continuous learning to contribute effectively "
+            "in a professional environment."
         )
 
-
-        summary = " ".join(
-            summary_parts
-        )
-
-
-        print(
-            "AI SUMMARY: LOCAL FALLBACK USED"
-        )
-
+        summary = " ".join(summary_parts)
 
         return jsonify({
 
-            "summary":
-                summary,
+            "summary": summary,
 
-            "ai_generated":
-                True,
+            "ai_generated": True,
 
-            "provider":
-                "local"
+            "provider": "local"
 
         }), 200
-
 
     except Exception as e:
 
@@ -913,84 +700,60 @@ def ai_improve():
 
     try:
 
-        data = request.get_json()
-
+        data = request.get_json(silent=True)
 
         if not data:
 
             return jsonify({
-
-                "message":
-                    "Invalid request"
-
+                "message": "Invalid request"
             }), 400
-
-
-        # ====================================================
-        # RECEIVE RESUME
-        # ====================================================
 
         personal = data.get(
             "personal",
             {}
         )
 
-
         summary = data.get(
             "summary",
             ""
         )
-
 
         education = data.get(
             "education",
             []
         )
 
-
         experience = data.get(
             "experience",
             []
         )
-
 
         skills = data.get(
             "skills",
             []
         )
 
-
         projects = data.get(
             "projects",
             []
         )
-
 
         certifications = data.get(
             "certifications",
             []
         )
 
-
         languages = data.get(
             "languages",
             []
         )
 
-
-        # ====================================================
-        # VALIDATION
-        # ====================================================
-
         if not personal.get("name"):
 
             return jsonify({
-
                 "message":
                     "Please enter your name first."
-
             }), 400
-
 
         if (
             not summary
@@ -1001,16 +764,9 @@ def ai_improve():
         ):
 
             return jsonify({
-
                 "message":
                     "Please add some resume information first."
-
             }), 400
-
-
-        # ====================================================
-        # BUILD RESUME TEXT
-        # ====================================================
 
         resume_text = f"""
 CANDIDATE
@@ -1030,80 +786,48 @@ LinkedIn:
 Website:
 {personal.get("website", "")}
 
-
 PROFESSIONAL SUMMARY
 
 {summary}
 
-
 EDUCATION
 
-{json.dumps(
-    education,
-    ensure_ascii=False,
-    indent=2
-)}
-
+{json.dumps(education, ensure_ascii=False, indent=2)}
 
 EXPERIENCE
 
-{json.dumps(
-    experience,
-    ensure_ascii=False,
-    indent=2
-)}
-
+{json.dumps(experience, ensure_ascii=False, indent=2)}
 
 SKILLS
 
-{json.dumps(
-    skills,
-    ensure_ascii=False,
-    indent=2
-)}
-
+{json.dumps(skills, ensure_ascii=False, indent=2)}
 
 PROJECTS
 
-{json.dumps(
-    projects,
-    ensure_ascii=False,
-    indent=2
-)}
-
+{json.dumps(projects, ensure_ascii=False, indent=2)}
 
 CERTIFICATIONS
 
-{json.dumps(
-    certifications,
-    ensure_ascii=False,
-    indent=2
-)}
-
+{json.dumps(certifications, ensure_ascii=False, indent=2)}
 
 LANGUAGES
 
-{json.dumps(
-    languages,
-    ensure_ascii=False,
-    indent=2
-)}
+{json.dumps(languages, ensure_ascii=False, indent=2)}
 """
 
-
-        # ====================================================
-        # TRY REAL OPENAI
-        # ====================================================
+        # ----------------------------------------------------
+        # OPENAI REVIEW
+        # ----------------------------------------------------
 
         if openai_client:
 
             try:
 
                 prompt = f"""
-You are an expert professional resume reviewer and ATS
-optimization assistant.
+You are an expert professional resume reviewer
+and ATS optimization assistant.
 
-Analyze the following resume carefully.
+Analyze the following resume:
 
 {resume_text}
 
@@ -1112,62 +836,33 @@ Return ONLY valid JSON.
 Use exactly this structure:
 
 {{
-    "score": 0,
-    "overall_feedback": "",
-    "strengths": [],
-    "weaknesses": [],
-    "summary_feedback": "",
-    "experience_feedback": [],
-    "skills_feedback": [],
-    "project_feedback": [],
-    "education_feedback": [],
-    "ats_keywords": [],
-    "missing_sections": [],
-    "action_items": []
+  "score": 0,
+  "overall_feedback": "",
+  "strengths": [],
+  "weaknesses": [],
+  "summary_feedback": "",
+  "experience_feedback": [],
+  "skills_feedback": [],
+  "project_feedback": [],
+  "education_feedback": [],
+  "ats_keywords": [],
+  "missing_sections": [],
+  "action_items": []
 }}
 
 Rules:
 
 1. score must be an integer from 0 to 100.
-
 2. Do not invent experience or qualifications.
-
 3. Do not criticize the person personally.
-
 4. Evaluate professional resume quality.
-
 5. Focus on clarity, relevance, ATS readability,
    measurable achievements, action verbs and structure.
-
-6. Strengths should contain useful positive observations.
-
-7. Weaknesses should identify specific improvement areas.
-
-8. summary_feedback should explain how the summary can improve.
-
-9. experience_feedback should contain specific suggestions.
-
-10. skills_feedback should contain specific suggestions.
-
-11. project_feedback should contain specific suggestions.
-
-12. education_feedback should contain specific suggestions.
-
-13. ats_keywords should suggest relevant keywords based ONLY
-    on information already present in the resume.
-
-14. Do not fabricate technologies or job experience.
-
-15. missing_sections should identify useful sections that
-    are absent.
-
-16. action_items should be practical and prioritized.
-
-17. Keep the response concise and useful.
-
-18. Return JSON only.
+6. Do not fabricate technologies.
+7. ats_keywords must be based only on information
+   already present in the resume.
+8. Return JSON only.
 """
-
 
                 response = openai_client.responses.create(
 
@@ -1177,48 +872,29 @@ Rules:
 
                 )
 
+                raw_output = (
+                    response.output_text or ""
+                ).strip()
 
-                raw_output = response.output_text.strip()
-
-
-                # =================================================
-                # CLEAN JSON RESPONSE
-                # =================================================
-
+                # Remove markdown fences
                 raw_output = re.sub(
-
                     r"^```json\s*",
-
                     "",
-
                     raw_output,
-
                     flags=re.IGNORECASE
-
                 )
 
-
                 raw_output = re.sub(
-
                     r"^```\s*",
-
                     "",
-
                     raw_output
-
                 )
-
 
                 raw_output = re.sub(
-
                     r"\s*```$",
-
                     "",
-
                     raw_output
-
                 )
-
 
                 try:
 
@@ -1226,29 +902,15 @@ Rules:
                         raw_output
                     )
 
-
                 except json.JSONDecodeError:
 
                     print(
-                        "OPENAI RETURNED INVALID JSON"
-                    )
-
-                    print(
-                        raw_output
-                    )
-
-                    print(
-                        "Using LOCAL FALLBACK instead."
+                        "OpenAI returned invalid JSON."
                     )
 
                     result = None
 
-
                 if result is not None:
-
-                    # =================================================
-                    # SAFE DEFAULTS
-                    # =================================================
 
                     result.setdefault(
                         "score",
@@ -1310,7 +972,6 @@ Rules:
                         []
                     )
 
-
                     try:
 
                         result["score"] = int(
@@ -1321,63 +982,36 @@ Rules:
 
                         result["score"] = 0
 
-
                     result["score"] = max(
-
                         0,
-
                         min(
                             100,
                             result["score"]
                         )
-
                     )
 
-
                     result["ai_generated"] = True
-
                     result["provider"] = "openai"
-
 
                     print(
                         "AI IMPROVEMENT: OPENAI SUCCESS"
                     )
 
-
                     return jsonify(
                         result
                     ), 200
 
-
             except Exception as e:
 
-                print("")
                 print(
-                    "========================================"
+                    "OPENAI RESUME IMPROVEMENT FAILED:"
                 )
 
-                print(
-                    "OPENAI RESUME IMPROVEMENT FAILED"
-                )
+                print(str(e))
 
-                print(
-                    "Using LOCAL FALLBACK instead."
-                )
-
-                print(
-                    str(e)
-                )
-
-                print(
-                    "========================================"
-                )
-
-                print("")
-
-
-        # ====================================================
-        # LOCAL RESUME REVIEW FALLBACK
-        # ====================================================
+        # ----------------------------------------------------
+        # LOCAL FALLBACK
+        # ----------------------------------------------------
 
         result = create_local_resume_review(
 
@@ -1399,16 +1033,9 @@ Rules:
 
         )
 
-
-        print(
-            "AI IMPROVEMENT: LOCAL FALLBACK USED"
-        )
-
-
         return jsonify(
             result
         ), 200
-
 
     except Exception as e:
 
@@ -1433,50 +1060,32 @@ Rules:
 # ============================================================
 
 def create_local_resume_review(
-
     personal,
-
     summary,
-
     education,
-
     experience,
-
     skills,
-
     projects,
-
     certifications,
-
     languages
-
 ):
 
     score = 50
 
-
     strengths = []
-
     weaknesses = []
-
     action_items = []
-
     missing_sections = []
-
     ats_keywords = []
 
     experience_feedback = []
-
     skills_feedback = []
-
     project_feedback = []
-
     education_feedback = []
 
-
-    # ========================================================
-    # PERSONAL INFORMATION
-    # ========================================================
+    # --------------------------------------------------------
+    # PERSONAL
+    # --------------------------------------------------------
 
     if personal.get("name"):
 
@@ -1492,7 +1101,6 @@ def create_local_resume_review(
             "Candidate name is missing."
         )
 
-
     if personal.get("email"):
 
         score += 5
@@ -1503,14 +1111,9 @@ def create_local_resume_review(
 
     else:
 
-        weaknesses.append(
+        action_items.append(
             "Add a professional email address."
         )
-
-        action_items.append(
-            "Add your professional email address."
-        )
-
 
     if personal.get("phone"):
 
@@ -1521,7 +1124,6 @@ def create_local_resume_review(
         action_items.append(
             "Add a phone number."
         )
-
 
     if personal.get("linkedin"):
 
@@ -1537,7 +1139,6 @@ def create_local_resume_review(
             "Add a LinkedIn profile if available."
         )
 
-
     if personal.get("title"):
 
         score += 2
@@ -1552,10 +1153,9 @@ def create_local_resume_review(
             "Add a clear professional title."
         )
 
-
-    # ========================================================
+    # --------------------------------------------------------
     # SUMMARY
-    # ========================================================
+    # --------------------------------------------------------
 
     if summary and len(
         summary.strip()
@@ -1568,11 +1168,9 @@ def create_local_resume_review(
         )
 
         summary_feedback = (
-
             "Keep the summary concise and focus on "
             "your strongest skills, specialization, "
-            "and the type of role you want."
-
+            "and target role."
         )
 
     elif summary:
@@ -1584,10 +1182,8 @@ def create_local_resume_review(
         )
 
         summary_feedback = (
-
             "Expand the summary slightly and make "
             "it more specific to your target role."
-
         )
 
         action_items.append(
@@ -1597,10 +1193,8 @@ def create_local_resume_review(
     else:
 
         summary_feedback = (
-
             "Add a concise professional summary "
             "highlighting your strongest skills."
-
         )
 
         weaknesses.append(
@@ -1611,10 +1205,9 @@ def create_local_resume_review(
             "Add a professional summary."
         )
 
-
-    # ========================================================
+    # --------------------------------------------------------
     # EDUCATION
-    # ========================================================
+    # --------------------------------------------------------
 
     if education:
 
@@ -1625,10 +1218,7 @@ def create_local_resume_review(
         )
 
         education_feedback.append(
-
-            "Keep degree, institution and dates "
-            "clearly formatted."
-
+            "Keep degree, institution and dates clearly formatted."
         )
 
     else:
@@ -1638,15 +1228,12 @@ def create_local_resume_review(
         )
 
         education_feedback.append(
-
             "Add your highest relevant educational qualification."
-
         )
 
-
-    # ========================================================
+    # --------------------------------------------------------
     # EXPERIENCE
-    # ========================================================
+    # --------------------------------------------------------
 
     if experience:
 
@@ -1656,74 +1243,49 @@ def create_local_resume_review(
             "Work or internship experience is included."
         )
 
-
         for item in experience:
 
-            if not isinstance(
-                item,
-                dict
-            ):
-
+            if not isinstance(item, dict):
                 continue
-
 
             description = item.get(
                 "description",
                 ""
             )
 
-
             if description:
 
-                if len(
-                    description
-                ) < 80:
+                if len(description) < 80:
 
                     experience_feedback.append(
-
-                        "Expand experience descriptions "
-                        "with responsibilities and outcomes."
-
+                        "Expand experience descriptions with responsibilities and outcomes."
                     )
 
                 else:
 
                     experience_feedback.append(
-
-                        "Use action verbs and measurable "
-                        "results where possible."
-
+                        "Use action verbs and measurable results where possible."
                     )
 
             else:
 
                 experience_feedback.append(
-
                     "Add a description for each experience entry."
-
                 )
-
 
     else:
 
         weaknesses.append(
-
             "No work experience or internship is listed."
-
         )
 
         experience_feedback.append(
-
-            "If you have internships, freelance work, "
-            "academic work or relevant practical experience, "
-            "add them."
-
+            "If you have internships, freelance work, academic work or relevant practical experience, add them."
         )
 
-
-    # ========================================================
+    # --------------------------------------------------------
     # SKILLS
-    # ========================================================
+    # --------------------------------------------------------
 
     if skills:
 
@@ -1734,23 +1296,16 @@ def create_local_resume_review(
         )
 
         skills_feedback.append(
-
-            "Group skills logically, for example "
-            "Programming, Frameworks, Databases and Tools."
-
+            "Group skills logically, for example Programming, Frameworks, Databases and Tools."
         )
-
 
         for skill in skills:
 
-            if skill and str(
-                skill
-            ).strip():
+            if skill and str(skill).strip():
 
                 ats_keywords.append(
                     str(skill).strip()
                 )
-
 
     else:
 
@@ -1759,19 +1314,16 @@ def create_local_resume_review(
         )
 
         skills_feedback.append(
-
             "Add relevant technical and professional skills."
-
         )
 
         action_items.append(
             "Add a skills section."
         )
 
-
-    # ========================================================
+    # --------------------------------------------------------
     # PROJECTS
-    # ========================================================
+    # --------------------------------------------------------
 
     if projects:
 
@@ -1781,40 +1333,27 @@ def create_local_resume_review(
             "Projects are included."
         )
 
-
         for project in projects:
 
-            if not isinstance(
-                project,
-                dict
-            ):
-
+            if not isinstance(project, dict):
                 continue
-
 
             description = project.get(
                 "description",
                 ""
             )
 
-
             if description:
 
                 project_feedback.append(
-
-                    "Explain the technology used, "
-                    "your contribution and the outcome."
-
+                    "Explain the technology used, your contribution and the outcome."
                 )
 
             else:
 
                 project_feedback.append(
-
                     "Add a meaningful description for each project."
-
                 )
-
 
     else:
 
@@ -1823,16 +1362,12 @@ def create_local_resume_review(
         )
 
         project_feedback.append(
-
-            "Add 2–3 relevant projects, especially "
-            "for technical or entry-level roles."
-
+            "Add 2–3 relevant projects, especially for technical or entry-level roles."
         )
 
-
-    # ========================================================
+    # --------------------------------------------------------
     # CERTIFICATIONS
-    # ========================================================
+    # --------------------------------------------------------
 
     if certifications:
 
@@ -1842,19 +1377,17 @@ def create_local_resume_review(
             "Certifications are included."
         )
 
-
-    # ========================================================
+    # --------------------------------------------------------
     # LANGUAGES
-    # ========================================================
+    # --------------------------------------------------------
 
     if languages:
 
         score += 1
 
-
-    # ========================================================
+    # --------------------------------------------------------
     # ATS KEYWORDS
-    # ========================================================
+    # --------------------------------------------------------
 
     common_keywords = [
 
@@ -1887,12 +1420,9 @@ def create_local_resume_review(
 
     ]
 
-
     existing_text = (
 
-        data_to_lowercase(
-            personal
-        )
+        data_to_lowercase(personal)
 
         + " "
 
@@ -1900,36 +1430,25 @@ def create_local_resume_review(
 
         + " "
 
-        + data_to_lowercase(
-            education
-        )
+        + data_to_lowercase(education)
 
         + " "
 
-        + data_to_lowercase(
-            experience
-        )
+        + data_to_lowercase(experience)
 
         + " "
 
-        + data_to_lowercase(
-            skills
-        )
+        + data_to_lowercase(skills)
 
         + " "
 
-        + data_to_lowercase(
-            projects
-        )
+        + data_to_lowercase(projects)
 
         + " "
 
-        + data_to_lowercase(
-            certifications
-        )
+        + data_to_lowercase(certifications)
 
     )
-
 
     for keyword in common_keywords:
 
@@ -1941,145 +1460,96 @@ def create_local_resume_review(
                     keyword
                 )
 
-
-    # ========================================================
-    # REMOVE DUPLICATE KEYWORDS
-    # ========================================================
-
     ats_keywords = list(
         dict.fromkeys(
             ats_keywords
         )
     )
 
-
-    # ========================================================
-    # FINAL SCORE
-    # ========================================================
+    # --------------------------------------------------------
+    # SCORE
+    # --------------------------------------------------------
 
     score = max(
-
         0,
-
         min(
             100,
             score
         )
-
     )
 
-
-    # ========================================================
-    # DEFAULT FEEDBACK
-    # ========================================================
+    # --------------------------------------------------------
+    # DEFAULTS
+    # --------------------------------------------------------
 
     if not weaknesses:
 
         weaknesses.append(
-
             "No major structural weaknesses detected."
-
         )
-
 
     if not action_items:
 
         action_items.append(
-
-            "Review every section and tailor the resume "
-            "to the specific job description."
-
+            "Tailor the resume to the specific job description."
         )
-
 
     if not experience_feedback:
 
         experience_feedback.append(
-
             "Use concise bullet points and measurable outcomes."
-
         )
-
 
     if not skills_feedback:
 
         skills_feedback.append(
-
             "Keep skills relevant to the target position."
-
         )
-
 
     if not project_feedback:
 
         project_feedback.append(
-
             "Highlight your role, technology and measurable outcome."
-
         )
-
 
     if not education_feedback:
 
         education_feedback.append(
-
             "Keep education information concise and easy to scan."
-
         )
-
-
-    # ========================================================
-    # RETURN REPORT
-    # ========================================================
 
     return {
 
-        "score":
-            score,
+        "score": score,
 
-        "overall_feedback": (
-
+        "overall_feedback":
             "The resume has a useful foundation. "
             "Improve specificity, measurable achievements, "
-            "ATS-friendly keywords and role relevance."
+            "ATS-friendly keywords and role relevance.",
 
-        ),
+        "strengths": strengths,
 
-        "strengths":
-            strengths,
+        "weaknesses": weaknesses,
 
-        "weaknesses":
-            weaknesses,
+        "summary_feedback": summary_feedback,
 
-        "summary_feedback":
-            summary_feedback,
+        "experience_feedback": experience_feedback,
 
-        "experience_feedback":
-            experience_feedback,
+        "skills_feedback": skills_feedback,
 
-        "skills_feedback":
-            skills_feedback,
+        "project_feedback": project_feedback,
 
-        "project_feedback":
-            project_feedback,
+        "education_feedback": education_feedback,
 
-        "education_feedback":
-            education_feedback,
+        "ats_keywords": ats_keywords,
 
-        "ats_keywords":
-            ats_keywords,
+        "missing_sections": missing_sections,
 
-        "missing_sections":
-            missing_sections,
+        "action_items": action_items,
 
-        "action_items":
-            action_items,
+        "ai_generated": True,
 
-        "ai_generated":
-            True,
-
-        "provider":
-            "local"
+        "provider": "local"
 
     }
 
@@ -2093,83 +1563,72 @@ def data_to_lowercase(data):
     try:
 
         return json.dumps(
-
             data,
-
             ensure_ascii=False
-
         ).lower()
 
     except Exception:
 
-        return str(
-            data
-        ).lower()
+        return str(data).lower()
 
 
 # ============================================================
-# RUN SERVER
+# ERROR HANDLERS
+# ============================================================
+
+@app.errorhandler(404)
+def not_found(error):
+
+    return jsonify({
+        "message": "Endpoint not found",
+        "status": 404
+    }), 404
+
+
+@app.errorhandler(500)
+def internal_error(error):
+
+    return jsonify({
+        "message": "Internal server error",
+        "status": 500
+    }), 500
+
+
+# ============================================================
+# START SERVER
 # ============================================================
 
 if __name__ == "__main__":
 
     print("")
-
-    print(
-        "========================================"
-    )
-
-    print(
-        "          ResumeCraft Backend"
-    )
-
-    print(
-        "========================================"
-    )
-
-    print(
-        "Server: http://127.0.0.1:5000"
-    )
-
+    print("========================================")
+    print("          ResumeCraft Backend")
+    print("========================================")
+    print("Local URL:")
+    print("http://127.0.0.1:5000/")
+    print("")
+    print("Health URL:")
+    print("http://127.0.0.1:5000/health")
+    print("")
 
     if openai_client:
 
-        print(
-            "AI Resume Generator: OPENAI READY"
-        )
-
-        print(
-            f"AI Model: {OPENAI_MODEL}"
-        )
-
-        print(
-            "Fallback: LOCAL ENABLED"
-        )
+        print("AI: OPENAI READY")
+        print(f"Model: {OPENAI_MODEL}")
 
     else:
 
-        print(
-            "AI Resume Generator: LOCAL FALLBACK"
-        )
+        print("AI: LOCAL FALLBACK")
 
-
-    print(
-        "AI Resume Improvement: READY"
-    )
-
-    print(
-        "========================================"
-    )
-
+    print("========================================")
     print("")
 
+    # IMPORTANT:
+    # 0.0.0.0 allows Render and local network access.
+    # Flask will use port 5000 locally.
 
     app.run(
-
-        debug=True,
-
-        host="127.0.0.1",
-
-        port=5000
-
+        host="0.0.0.0",
+        port=int(os.getenv("PORT", 5000)),
+        debug=True
     )
