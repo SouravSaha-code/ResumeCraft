@@ -33,19 +33,14 @@ except ImportError:
 
 app = Flask(__name__)
 
-# Allow requests from the deployed ResumeCraft frontend.
-# Also allow localhost during local development.
+# Allow requests from the deployed ResumeCraft frontend and local development.
 CORS(
     app,
-    resources={
-        r"/api/*": {
-            "origins": [
-                "https://resumecraft-frontend-svge.onrender.com",
-                "http://localhost:5173",
-                "http://127.0.0.1:5173"
-            ]
-        }
-    },
+    origins=[
+        "https://resumecraft-frontend-svge.onrender.com",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173"
+    ],
     supports_credentials=True
 )
 
