@@ -34,50 +34,53 @@ except ImportError:
 app = Flask(__name__)
 
 # ============================================================
-# CORS - DEPLOYED FRONTEND + LOCAL DEVELOPMENT
+# CORS
 # ============================================================
-# The deployed frontend sends requests from this exact origin.
-# FRONTEND_URL can also be set in Render Environment Variables.
-FRONTEND_URL = os.getenv(
-    "FRONTEND_URL",
-    "https://resumecraft-frontend-svge.onrender.com"
-).strip().rstrip("/")
-
 ALLOWED_ORIGINS = {
-    FRONTEND_URL,
     "https://resumecraft-frontend-svge.onrender.com",
     "http://localhost:5173",
     "http://127.0.0.1:5173",
 }
 
-# flask-cors handles normal requests and browser preflight requests.
 CORS(
     app,
-    resources={r"/api/*": {"origins": list(ALLOWED_ORIGINS)}},
-    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization"],
-    expose_headers=["Content-Type"],
-    supports_credentials=False,
-    max_age=600,
+    resources={
+        r"/api/*": {
+            "origins": list(ALLOWED_ORIGINS),
+            "methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+            "allow_headers": ["Content-Type", "Authorization"],
+            "supports_credentials": True,
+        }
+    },
 )
 
+@app.before_request
+def handle_cors_preflight():
+    if request.method != "OPTIONS":
+        return None
+
+    origin = request.headers.get("Origin")
+    if origin not in ALLOWED_ORIGINS:
+        return jsonify({"message": "CORS origin not allowed"}), 403
+
+    response = app.make_response(("", 204))
+    response.headers["Access-Control-Allow-Origin"] = origin
+    response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+    response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+    response.headers["Access-Control-Allow-Credentials"] = "true"
+    response.headers["Access-Control-Max-Age"] = "86400"
+    response.headers["Vary"] = "Origin"
+    return response
 
 @app.after_request
 def add_cors_headers(response):
-    """Guarantee CORS headers are present on API responses."""
-    origin = request.headers.get("Origin", "").rstrip("/")
-
-    if origin in ALLOWED_ORIGINS and request.path.startswith("/api/"):
+    origin = request.headers.get("Origin")
+    if origin in ALLOWED_ORIGINS:
         response.headers["Access-Control-Allow-Origin"] = origin
-        response.headers["Access-Control-Allow-Methods"] = (
-            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
-        )
-        response.headers["Access-Control-Allow-Headers"] = (
-            "Content-Type, Authorization"
-        )
-        response.headers["Access-Control-Max-Age"] = "600"
-        response.headers.add("Vary", "Origin")
-
+        response.headers["Access-Control-Allow-Credentials"] = "true"
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+        response.headers["Vary"] = "Origin"
     return response
 
 # ============================================================
