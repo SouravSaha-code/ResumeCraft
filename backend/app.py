@@ -33,16 +33,52 @@ except ImportError:
 
 app = Flask(__name__)
 
-# Allow requests from the deployed ResumeCraft frontend and local development.
+# ============================================================
+# CORS - DEPLOYED FRONTEND + LOCAL DEVELOPMENT
+# ============================================================
+# The deployed frontend sends requests from this exact origin.
+# FRONTEND_URL can also be set in Render Environment Variables.
+FRONTEND_URL = os.getenv(
+    "FRONTEND_URL",
+    "https://resumecraft-frontend-svge.onrender.com"
+).strip().rstrip("/")
+
+ALLOWED_ORIGINS = {
+    FRONTEND_URL,
+    "https://resumecraft-frontend-svge.onrender.com",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+}
+
+# flask-cors handles normal requests and browser preflight requests.
 CORS(
     app,
-    origins=[
-        "https://resumecraft-frontend-svge.onrender.com",
-        "http://localhost:5173",
-        "http://127.0.0.1:5173"
-    ],
-    supports_credentials=True
+    resources={r"/api/*": {"origins": list(ALLOWED_ORIGINS)}},
+    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
+    expose_headers=["Content-Type"],
+    supports_credentials=False,
+    max_age=600,
 )
+
+
+@app.after_request
+def add_cors_headers(response):
+    """Guarantee CORS headers are present on API responses."""
+    origin = request.headers.get("Origin", "").rstrip("/")
+
+    if origin in ALLOWED_ORIGINS and request.path.startswith("/api/"):
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Methods"] = (
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+        )
+        response.headers["Access-Control-Allow-Headers"] = (
+            "Content-Type, Authorization"
+        )
+        response.headers["Access-Control-Max-Age"] = "600"
+        response.headers.add("Vary", "Origin")
+
+    return response
 
 # ============================================================
 # CONFIGURATION
