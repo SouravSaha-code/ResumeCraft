@@ -1,7 +1,10 @@
 import axios from "axios";
 
-const API = axios.create({
-  baseURL: "https://resumecraft-1irw.onrender.com",
+const api = axios.create({
+  baseURL: "https://resumecraft-7irw.onrender.com/api",
+  headers: {
+    "Content-Type": "application/json",
+  },
 });
 
-export default API;
+export default api;
